@@ -62107,7 +62107,7 @@ s=6
 return A.I(A.dn(v.G.hawaInit(),t.N),$async$mW)
 case 6:n=b
 s=7
-return A.I(o.hW("assets/woman_hands.jpg"),$async$mW)
+return A.I(o.hW("assets/assets/woman_hands.jpg"),$async$mW)
 case 7:o.av(new A.a2x(o,n))
 o.f=A.aoJ(B.zQ,new A.a2y(o))
 o.Q=Date.now()
@@ -62161,8 +62161,8 @@ c.wJ()
 break
 case 2:r=c.CW
 if(B.h.aN(r,70)===1){q=B.h.aN(B.h.bv(r,70),3)
-if(q===0)p="assets/pointing_up.jpg"
-else p=q===1?"assets/victory.jpg":"assets/woman_hands.jpg"
+if(q===0)p="assets/assets/pointing_up.jpg"
+else p=q===1?"assets/victory.jpg":"assets/assets/woman_hands.jpg"
 c.hW(p)}c.wJ()
 break
 case 3:o=c.CW/90

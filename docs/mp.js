@@ -68,10 +68,12 @@
     videoEl.style.height = '100%';
     videoEl.style.objectFit = 'cover';
     videoEl.style.transform = 'scaleX(-1)';
+    videoEl.style.display = 'none';
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false
     });
     videoEl.srcObject = stream;
+    videoEl.style.display = 'block';
     await videoEl.play();
     const mk = (delegate) => mod.HandLandmarker.createFromOptions(fs, {
       baseOptions: { modelAssetPath: 'models/hand_landmarker.task', delegate: delegate },
