@@ -1,6 +1,6 @@
 (function () {
   const V = '.';
-  let lm = null, seg = null, mod = null, fs = null, camLm = null, videoEl = null;
+  let lm = null, seg = null, mod = null, fs = null, camLm = null, videoEl = null, poseLm = null;
   let lastHands = [], lastMs = 0, camRunning = false, lastCamAt = 0, camFrames = 0;
   const cv = document.createElement('canvas'); cv.width = 640; cv.height = 480;
   const cx = cv.getContext('2d', { willReadFrequently: true });
@@ -117,6 +117,35 @@
       gray = b64(g);
     }
     return JSON.stringify({ hands: lastHands, ms: lastMs, gray: gray, gw: 160, gh: 120, frames: camFrames });
+  };
+
+  window.hawaInitPose = async function () {
+    if (poseLm) return 'ok';
+    const mk = (delegate) => mod.PoseLandmarker.createFromOptions(fs, {
+      baseOptions: { modelAssetPath: 'models/pose_landmarker_full.task', delegate: delegate },
+      runningMode: 'IMAGE', numPoses: 1,
+      minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5
+    });
+    try { poseLm = await mk('GPU'); } catch (e) { poseLm = await mk('CPU'); }
+    return 'ok';
+  };
+
+  window.hawaPoseFrame = function (px, py, zoom) {
+    if (!img || !poseLm) return JSON.stringify({ pose: [], ms: 0, sx: 0, sy: 0, cw: 1, ch: 1 });
+    const iw = img.width, ih = img.height;
+    const cw = iw / zoom, ch = ih / zoom;
+    const sx = Math.min(Math.max(px, 0), Math.max(0, iw - cw));
+    const sy = Math.min(Math.max(py, 0), Math.max(0, ih - ch));
+    cx.drawImage(img, sx, sy, cw, ch, 0, 0, 640, 480);
+    const t0 = performance.now();
+    let r = null;
+    try { r = poseLm.detect(cv); } catch (e) { r = null; }
+    const ms = performance.now() - t0;
+    const out = [];
+    if (r && r.landmarks && r.landmarks.length) {
+      for (const p of r.landmarks[0]) out.push(p.x, p.y);
+    }
+    return JSON.stringify({ pose: out, ms: ms, sx: sx, sy: sy, cw: cw, ch: ch });
   };
 
   window.hawaReport = function (txt) {
