@@ -14,6 +14,7 @@ import 'src/engine.dart';
 import 'src/gesture.dart';
 import 'src/models.dart';
 import 'src/recognizer.dart';
+import 'src/pose.dart';
 import 'src/scene.dart';
 import 'src/templates.dart';
 
@@ -31,13 +32,19 @@ external void _report(JSString s);
 external JSPromise<JSString> _cameraStart(JSObject video);
 @JS('hawaCameraFrame')
 external JSString _cameraFrame();
+@JS('hawaInitPose')
+external JSPromise<JSString> _initPose();
+@JS('hawaPoseFrame')
+external JSString _poseFrame(JSNumber px, JSNumber py, JSNumber zoom);
 
-enum Scenario { camera, track, fingers, draw, anchor, write }
+enum Scenario { camera, body, track, fingers, draw, anchor, write }
 
 String scenarioName(Scenario s) {
   switch (s) {
     case Scenario.camera:
       return 'الكاميرا — ارسم بإيدك';
+    case Scenario.body:
+      return 'وضع الجسم';
     case Scenario.track:
       return 'تتبع حقيقي (MediaPipe)';
     case Scenario.fingers:
@@ -96,6 +103,11 @@ class _HarnessScreenState extends State<HarnessScreen> {
   Timer? _timer;
   Scenario _scenario = Scenario.camera;
   bool _cameraOn = false;
+  bool _poseOn = false;
+  PoseFrame _pose = PoseFrame.empty;
+  PostureNote? _note;
+  final PostureAnalyzer _posture = PostureAnalyzer();
+  double _poseMs = 0;
   GestureState _latest = GestureState.none;
   int _frames = 0;
   int _fps = 0;
@@ -129,7 +141,7 @@ class _HarnessScreenState extends State<HarnessScreen> {
   Future<void> _boot() async {
     try {
       final String ok = (await _init().toDart).toDart;
-      await _loadPhoto('assets/woman_hands.jpg');
+      if (_scenario != Scenario.camera) await _loadPhoto('assets/woman_hands.jpg');
       setState(() => _status = 'الموديل جاهز ($ok)');
       _timer = Timer.periodic(const Duration(milliseconds: 33), (_) => _step());
       _fpsStamp = DateTime.now().millisecondsSinceEpoch;
@@ -145,7 +157,7 @@ class _HarnessScreenState extends State<HarnessScreen> {
     final ui.Image img = (await codec.getNextFrame()).image;
     _photo = img;
     _photoBytes[path] = bytes;
-    await (await _setSource(path.toJS).toDart).toDart;
+    await (await _setSource(('assets/' + path).toJS).toDart).toDart;
     if (mounted) setState(() {});
   }
 
@@ -161,6 +173,9 @@ class _HarnessScreenState extends State<HarnessScreen> {
     switch (_scenario) {
       case Scenario.camera:
         _runCamera();
+        break;
+      case Scenario.body:
+        _runBody();
         break;
       case Scenario.track:
         _pan = 20 + 18 * math.sin(_tick / 45);
@@ -215,15 +230,53 @@ class _HarnessScreenState extends State<HarnessScreen> {
     if (_tick % 6 == 0) setState(() {});
   }
 
-  void _runCamera() {
-    if (!_cameraOn) {
-      _cameraOn = true;
-      _cameraStart(_video!).toDart.then((JSString v) {
-        if (mounted) setState(() => _status = 'الكاميرا شغالة');
-      }).catchError((Object e) {
-        if (mounted) setState(() => _status = 'الكاميرا مش متاحة: $e');
-      });
+  void _startCamera() {
+    if (_cameraOn) return;
+    setState(() => _cameraOn = true);
+    _cameraStart(_video!).toDart.then((JSString v) {
+      if (mounted) setState(() => _status = 'الكاميرا شغالة');
+    }).catchError((Object e) {
+      if (mounted) {
+        setState(() {
+          _cameraOn = false;
+          _status = 'الكاميرا مش متاحة: $e';
+        });
+      }
+    });
+  }
+
+  void _startPose() {
+    if (_poseOn) return;
+    setState(() => _poseOn = true);
+    _initPose().toDart.then((JSString v) async {
+      await _loadPhoto('assets/pose.jpg');
+      if (mounted) setState(() => _status = 'موديل الجسم جاهز');
+    }).catchError((Object e) {
+      if (mounted) setState(() => _status = 'موديل الجسم فشل: $e');
+    });
+  }
+
+  void _runBody() {
+    if (!_poseOn) {
+      _startPose();
+      return;
     }
+    final Map<String, dynamic> m =
+        jsonDecode(_poseFrame(_pan.toJS, 20.toJS, _zoom.toJS).toDart) as Map<String, dynamic>;
+    _frameInfo = m;
+    final double ms = (m['ms'] as num).toDouble();
+    if (ms > 0) _poseMs = _poseMs == 0 ? ms : _poseMs * 0.8 + ms * 0.2;
+    final List<dynamic> flat = m['pose'] as List<dynamic>;
+    final List<Offset> pts = <Offset>[];
+    for (int i = 0; i + 1 < flat.length; i += 2) {
+      pts.add(Offset((flat[i] as num).toDouble(), (flat[i + 1] as num).toDouble()));
+    }
+    _pose = PoseFrame(pts, 1, _tick * 33);
+    _note = _posture.update(_pose);
+  }
+
+  void _runCamera() {
+    if (!_cameraOn) return;
     final Map<String, dynamic> m =
         jsonDecode(_cameraFrame().toDart) as Map<String, dynamic>;
     final double ms = (m['ms'] as num).toDouble();
@@ -361,10 +414,41 @@ class _HarnessScreenState extends State<HarnessScreen> {
                     Positioned.fill(
                       child: HtmlElementView(viewType: 'hawa-camera'),
                     ),
+                  if (_scenario == Scenario.camera && !_cameraOn)
+                    Positioned.fill(
+                      child: Container(
+                        color: const Color(0xE605060A),
+                        alignment: Alignment.center,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            const Text('هوا',
+                                style: TextStyle(fontSize: 44, fontWeight: FontWeight.w800)),
+                            const SizedBox(height: 6),
+                            const Text('ارسم في الهوا بإيدك',
+                                textDirection: TextDirection.rtl,
+                                style: TextStyle(color: Color(0xFF9AA4B6))),
+                            const SizedBox(height: 24),
+                            FilledButton(
+                              onPressed: _startCamera,
+                              child: const Text('شغّل الكاميرا',
+                                  textDirection: TextDirection.rtl,
+                                  style: TextStyle(fontSize: 16)),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(_status,
+                                textDirection: TextDirection.rtl,
+                                style: const TextStyle(
+                                    color: Color(0xFF7B8496), fontSize: 12)),
+                          ],
+                        ),
+                      ),
+                    ),
                   Positioned.fill(
                     child: RepaintBoundary(
                       child: CustomPaint(
-                        painter: HarnessPainter(_engine, _photo, _frameInfo, _phase),
+                        painter: HarnessPainter(_engine, _photo, _frameInfo, _phase,
+                            pose: _pose, note: _note, bodyMode: _scenario == Scenario.body),
                       ),
                     ),
                   ),
@@ -387,7 +471,8 @@ class _HarnessScreenState extends State<HarnessScreen> {
       'الصوابع (بعد التثبيت): $_stableFingers',
       'التثبيت: ${_engine.anchorAccepted}/${_engine.anchorFrames}',
       'الحالة: $_status',
-      if (_engine.recognized != null) 'النص: ${_engine.recognized!.text}',
+      if (_scenario == Scenario.body) 'استنتاج الجسم: ${_poseMs.toStringAsFixed(1)} ms',
+      if (_note != null) 'ملاحظة: ${_note!.text}',
     ].join('\n');
     return Container(
       padding: const EdgeInsets.all(10),
@@ -429,11 +514,16 @@ class _HarnessScreenState extends State<HarnessScreen> {
 }
 
 class HarnessPainter extends CustomPainter {
-  HarnessPainter(this.e, this.photo, this.info, this.phase) : super(repaint: e.revision);
+  HarnessPainter(this.e, this.photo, this.info, this.phase,
+      {this.pose = PoseFrame.empty, this.note, this.bodyMode = false})
+      : super(repaint: e.revision);
   final AREngine e;
   final ui.Image? photo;
   final Map<String, dynamic> info;
   final double phase;
+  final PoseFrame pose;
+  final PostureNote? note;
+  final bool bodyMode;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -448,6 +538,25 @@ class HarnessPainter extends CustomPainter {
           Rect.fromLTWH(sx, sy, math.max(1, cw), math.max(1, ch)),
           dst,
           Paint()..filterQuality = FilterQuality.low);
+    }
+    if (bodyMode) {
+      PosePainter.paint(canvas, size, pose, phase: phase);
+      final PostureNote? n = note;
+      if (n != null) {
+        final TextPainter tp = TextPainter(
+          textDirection: TextDirection.rtl,
+          text: TextSpan(
+              text: n.text,
+              style: const TextStyle(
+                  color: Color(0xFFFFE082), fontSize: 13, height: 1.5)),
+        )..layout(maxWidth: size.width - 60);
+        final Rect box = Rect.fromLTWH(30, size.height - tp.height - 90, tp.width + 24, tp.height + 20);
+        canvas.drawRRect(
+            RRect.fromRectAndRadius(box, const Radius.circular(12)),
+            Paint()..color = const Color(0xE60A0F16));
+        tp.paint(canvas, Offset(box.left + 12, box.top + 10));
+      }
+      return;
     }
     ScenePainter(e, phase).paint(canvas, size);
   }

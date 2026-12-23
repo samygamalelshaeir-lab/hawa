@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../models.dart';
+import '../pose.dart';
 import 'source.dart';
 
 class NullSource implements HandSource {
@@ -19,7 +20,11 @@ class NullSource implements HandSource {
   @override
   Stream<MaskFrame> get masks => const Stream<MaskFrame>.empty();
   @override
+  Stream<PoseFrame> get poses => const Stream<PoseFrame>.empty();
+  @override
   void setSegmentation(bool on) {}
+  @override
+  void setPose(bool on) {}
   @override
   void dispose() {}
 }

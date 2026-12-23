@@ -25,6 +25,8 @@ import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
 import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenter
+import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
+import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.platform.PlatformView
@@ -61,6 +63,8 @@ class HandView(
     private var sink: EventChannel.EventSink? = null
     private var landmarker: HandLandmarker? = null
     private var segmenter: ImageSegmenter? = null
+    private var poseLandmarker: PoseLandmarker? = null
+    private var poseOn = false
     private var segmentationOn = false
     private var lastGrayAt = 0L
     private var lastMaskAt = 0L
@@ -103,6 +107,38 @@ class HandView(
             .setErrorListener { e: RuntimeException -> Log.e(TAG, "landmarker", e) }
             .build()
         landmarker = HandLandmarker.createFromOptions(context, options)
+    }
+
+    private fun buildPose() {
+        if (poseLandmarker != null) return
+        val base = BaseOptions.builder()
+            .setModelAssetPath("pose_landmarker_full.task")
+            .setDelegate(Delegate.GPU)
+            .build()
+        val options = PoseLandmarker.PoseLandmarkerOptions.builder()
+            .setBaseOptions(base)
+            .setRunningMode(RunningMode.LIVE_STREAM)
+            .setNumPoses(1)
+            .setMinPoseDetectionConfidence(0.5f)
+            .setMinPosePresenceConfidence(0.5f)
+            .setResultListener { result: PoseLandmarkerResult, _ ->
+                val poses = ArrayList<FloatArray>()
+                for (pose in result.landmarks()) {
+                    val flat = FloatArray(pose.size * 2)
+                    for (i in pose.indices) {
+                        flat[i * 2] = pose[i].x()
+                        flat[i * 2 + 1] = pose[i].y()
+                    }
+                    poses.add(flat)
+                }
+                val payload = HashMap<String, Any?>()
+                payload["pose"] = poses.map { it.toList() }
+                payload["t"] = SystemClock.uptimeMillis()
+                emit(payload)
+            }
+            .setErrorListener { e: RuntimeException -> Log.e(TAG, "pose", e) }
+            .build()
+        poseLandmarker = PoseLandmarker.createFromOptions(context, options)
     }
 
     private fun buildSegmenter() {
@@ -151,8 +187,13 @@ class HandView(
             matrix.postScale(-1f, 1f)
             val upright = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
             val ts = SystemClock.uptimeMillis()
-            buildLandmarker()
-            landmarker?.detectAsync(BitmapImageBuilder(upright).build(), ts)
+            if (poseOn) {
+                buildPose()
+                poseLandmarker?.detectAsync(BitmapImageBuilder(upright).build(), ts)
+            } else {
+                buildLandmarker()
+                landmarker?.detectAsync(BitmapImageBuilder(upright).build(), ts)
+            }
             if (ts - lastGrayAt > 80) {
                 lastGrayAt = ts
                 sendGray(upright, ts)
@@ -252,6 +293,10 @@ class HandView(
         segmentationOn = on
     }
 
+    fun setPose(on: Boolean) {
+        poseOn = on
+    }
+
     override fun getView(): View = previewView
 
     override fun dispose() {
@@ -259,6 +304,7 @@ class HandView(
         sink = null
         landmarker?.close()
         segmenter?.close()
+        poseLandmarker?.close()
         executor.shutdown()
     }
 }

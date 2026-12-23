@@ -16,6 +16,10 @@ class MainActivity : FlutterActivity() {
         )
         MethodChannel(messenger, "hawa/control").setMethodCallHandler { call, result ->
             when (call.method) {
+                "pose" -> {
+                    current?.setPose(call.arguments as? Boolean ?: false)
+                    result.success(null)
+                }
                 "segmentation" -> {
                     current?.setSegmentation(call.arguments as? Boolean ?: false)
                     result.success(null)

@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'dart:ui';
 import 'package:flutter/rendering.dart';
 import 'game.dart';
+import 'pose.dart';
 
 import 'engine.dart';
 import 'gesture.dart';
@@ -43,6 +44,25 @@ class ScenePainter extends CustomPainter {
 
     if (e.portal && e.g.hasHand && e.g.palmPolygon.length > 3) {
       _portal(canvas, size);
+    }
+
+    if (e.mode == AppMode.body) {
+      PosePainter.paint(canvas, size, e.pose, phase: phase);
+      final PostureNote? n = e.note;
+      if (n != null) {
+        final TextPainter tp = TextPainter(
+          textDirection: TextDirection.rtl,
+          text: TextSpan(
+              text: n.text,
+              style: const TextStyle(color: Color(0xFFFFE082), fontSize: 13, height: 1.5)),
+        )..layout(maxWidth: size.width - 60);
+        final Rect box = Rect.fromLTWH(
+            30, size.height - tp.height - 110, tp.width + 24, tp.height + 20);
+        canvas.drawRRect(RRect.fromRectAndRadius(box, const Radius.circular(12)),
+            Paint()..color = const Color(0xE60A0F16));
+        tp.paint(canvas, Offset(box.left + 12, box.top + 10));
+      }
+      return;
     }
 
     if (e.mode == AppMode.game) {

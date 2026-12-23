@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models.dart';
+import '../pose.dart';
 import 'source.dart';
 
 class MobileSource implements HandSource {
@@ -15,6 +16,7 @@ class MobileSource implements HandSource {
   final StreamController<HandFrame> _hands = StreamController<HandFrame>.broadcast();
   final StreamController<GrayFrame> _grays = StreamController<GrayFrame>.broadcast();
   final StreamController<MaskFrame> _masks = StreamController<MaskFrame>.broadcast();
+  final StreamController<PoseFrame> _poses = StreamController<PoseFrame>.broadcast();
   StreamSubscription<dynamic>? _sub;
 
   void _onEvent(dynamic raw) {
@@ -39,6 +41,17 @@ class MobileSource implements HandSource {
           (m['gw'] as num).toInt(),
           (m['gh'] as num).toInt()));
     }
+    if (m['pose'] != null) {
+      final List<dynamic> outer = m['pose'] as List<dynamic>;
+      if (outer.isNotEmpty) {
+        final List<dynamic> flat = outer.first as List<dynamic>;
+        final List<Offset> pts = <Offset>[];
+        for (int i = 0; i + 1 < flat.length; i += 2) {
+          pts.add(Offset((flat[i] as num).toDouble(), (flat[i + 1] as num).toDouble()));
+        }
+        _poses.add(PoseFrame(pts, 1, t));
+      }
+    }
     if (m['mask'] != null) {
       _masks.add(MaskFrame(
           m['mask'] as Uint8List,
@@ -62,8 +75,16 @@ class MobileSource implements HandSource {
   Stream<MaskFrame> get masks => _masks.stream;
 
   @override
+  Stream<PoseFrame> get poses => _poses.stream;
+
+  @override
   void setSegmentation(bool on) {
     _control.invokeMethod<void>('segmentation', on);
+  }
+
+  @override
+  void setPose(bool on) {
+    _control.invokeMethod<void>('pose', on);
   }
 
   @override
@@ -72,6 +93,7 @@ class MobileSource implements HandSource {
     _hands.close();
     _grays.close();
     _masks.close();
+    _poses.close();
   }
 }
 

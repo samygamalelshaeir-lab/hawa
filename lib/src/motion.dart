@@ -10,240 +10,177 @@ class Affine2 {
   static const Affine2 identity = Affine2(1, 0, 0, 1, 0, 0);
   Offset apply(Offset p) =>
       Offset(a * p.dx + b * p.dy + tx, c * p.dx + d * p.dy + ty);
-  Offset applyXY(double x, double y) =>
-      Offset(a * x + b * y + tx, c * x + d * y + ty);
 }
 
-class _Pyr {
-  final List<Float32List> levels = <Float32List>[];
-  final List<int> ws = <int>[];
-  final List<int> hs = <int>[];
-}
-
-_Pyr _buildPyr(GrayFrame f, int levels) {
-  final _Pyr p = _Pyr();
-  int w = f.w, h = f.h;
-  Float32List base = Float32List(w * h);
-  for (int i = 0; i < w * h; i++) {
-    base[i] = f.data[i].toDouble();
-  }
-  p.levels.add(base);
-  p.ws.add(w);
-  p.hs.add(h);
-  for (int l = 1; l < levels; l++) {
-    final int nw = w ~/ 2, nh = h ~/ 2;
-    if (nw < 16 || nh < 16) break;
-    final Float32List n = Float32List(nw * nh);
-    for (int y = 0; y < nh; y++) {
-      for (int x = 0; x < nw; x++) {
-        final int i0 = (2 * y) * w + 2 * x;
-        n[y * nw + x] = (base[i0] +
-                base[i0 + 1] +
-                base[i0 + w] +
-                base[i0 + w + 1]) /
-            4.0;
-      }
-    }
-    p.levels.add(n);
-    p.ws.add(nw);
-    p.hs.add(nh);
-    base = n;
-    w = nw;
-    h = nh;
-  }
-  return p;
-}
-
-double _bilinear(Float32List img, int w, int h, double x, double y) {
-  if (x < 0 || y < 0 || x >= w - 1 || y >= h - 1) return 0;
-  final int x0 = x.floor(), y0 = y.floor();
-  final double fx = x - x0, fy = y - y0;
-  final int i = y0 * w + x0;
-  final double v00 = img[i], v10 = img[i + 1];
-  final double v01 = img[i + w], v11 = img[i + w + 1];
-  return v00 * (1 - fx) * (1 - fy) +
-      v10 * fx * (1 - fy) +
-      v01 * (1 - fx) * fy +
-      v11 * fx * fy;
-}
-
-/// Pyramidal Lucas-Kanade translation for one point. Returns new position.
-Offset? _lk(Float32List prev, Float32List cur, int w, int h, double px, double py) {
-  const int half = 3;
-  double dx = 0, dy = 0;
-  for (int it = 0; it < 12; it++) {
-    double gxx = 0, gxy = 0, gyy = 0, bx = 0, by = 0;
-    final double cx = px + dx, cy = py + dy;
-    if (cx < half + 1 || cy < half + 1 || cx >= w - half - 1 || cy >= h - half - 1) {
-      return null;
-    }
-    for (int oy = -half; oy <= half; oy++) {
-      for (int ox = -half; ox <= half; ox++) {
-        final double x = cx + ox, y = cy + oy;
-        final double ix = (_bilinear(prev, w, h, x + 1, y) -
-                _bilinear(prev, w, h, x - 1, y)) /
-            2;
-        final double iy = (_bilinear(prev, w, h, x, y + 1) -
-                _bilinear(prev, w, h, x, y - 1)) /
-            2;
-        final double dt = _bilinear(cur, w, h, x, y) - _bilinear(prev, w, h, x, y);
-        gxx += ix * ix;
-        gxy += ix * iy;
-        gyy += iy * iy;
-        bx += ix * dt;
-        by += iy * dt;
-      }
-    }
-    final double det = gxx * gyy - gxy * gxy;
-    if (det.abs() < 1e-6) return null;
-    final double ndx = (-gyy * bx + gxy * by) / det;
-    final double ndy = (gxy * bx - gxx * by) / det;
-    if (!ndx.isFinite || !ndy.isFinite) return null;
-    dx += ndx;
-    dy += ndy;
-    if (ndx.abs() + ndy.abs() < 0.02) break;
-  }
-  return Offset(px + dx, py + dy);
-}
-
-List<Offset> _corners(GrayFrame f, int maxPts) {
-  final int w = f.w, h = f.h;
-  final Float32List g = Float32List(w * h);
-  for (int i = 0; i < w * h; i++) {
-    g[i] = f.data[i].toDouble();
-  }
-  final List<double> resp = List<double>.filled(w * h, 0);
-  for (int y = 1; y < h - 1; y++) {
-    for (int x = 1; x < w - 1; x++) {
-      final int i = y * w + x;
-      final double ix = (g[i + 1] - g[i - 1]) / 2;
-      final double iy = (g[i + w] - g[i - w]) / 2;
-      resp[i] = ix * ix + iy * iy;
-    }
-  }
-  final List<int> idx = List<int>.generate(w * h, (int i) => i)
-    ..sort((int a, int b) => resp[b].compareTo(resp[a]));
-  final List<Offset> out = <Offset>[];
-  for (final int i in idx) {
-    if (resp[i] < 250) break;
-    final double x = (i % w).toDouble(), y = (i ~/ w).toDouble();
-    if (x < 6 || y < 6 || x > w - 7 || y > h - 7) continue;
-    bool ok = true;
-    for (final Offset o in out) {
-      if ((o - Offset(x, y)).distance < 6) {
-        ok = false;
-        break;
-      }
-    }
-    if (!ok) continue;
-    out.add(Offset(x, y));
-    if (out.length >= maxPts) break;
-  }
-  return out;
-}
-
-Affine2? _similarityFrom(List<Offset> p, List<Offset> q) {
-  final int n = p.length;
-  if (n < 2) return null;
-  double mpx = 0, mpy = 0, mqx = 0, mqy = 0;
-  for (int i = 0; i < n; i++) {
-    mpx += p[i].dx;
-    mpy += p[i].dy;
-    mqx += q[i].dx;
-    mqy += q[i].dy;
-  }
-  mpx /= n;
-  mpy /= n;
-  mqx /= n;
-  mqy /= n;
-  double num = 0, den = 0, cross = 0;
-  for (int i = 0; i < n; i++) {
-    final double px = p[i].dx - mpx, py = p[i].dy - mpy;
-    final double qx = q[i].dx - mqx, qy = q[i].dy - mqy;
-    num += px * qx + py * qy;
-    cross += px * qy - py * qx;
-    den += px * px + py * py;
-  }
-  if (den < 1e-6) return null;
-  final double s = math.sqrt(num * num + cross * cross) / den;
-  final double th = math.atan2(cross, num);
-  final double cs = math.cos(th) * s, sn = math.sin(th) * s;
-  final double tx = mqx - (cs * mpx - sn * mpy);
-  final double ty = mqy - (sn * mpx + cs * mpy);
-  return Affine2(cs, -sn, sn, cs, tx, ty);
-}
-
-/// Estimates camera motion between two grey frames as a 2D similarity.
+/// Camera motion between two grey frames, estimated without ARCore.
 ///
-/// This is the anchoring engine: strokes are stored in the frame they were
-/// drawn in and every accepted estimate moves them with the picture, so they
-/// stay on the same piece of the room while the phone moves.
+/// Corners in the previous frame are matched to the current frame by brute
+/// force: a small patch around each corner is compared at every offset in a
+/// search window and the best match wins, but only if it is clearly better than
+/// the runner-up. Deterministic, cheap at 160x120, and easy to hold to a test.
+/// The surviving pairs are fitted with RANSAC to a similarity (pan, roll and a
+/// little zoom), which is then applied to the strokes.
 class MotionEstimator {
   final int maxCorners;
-  final int maxLevels;
-  Affine2? _last;
-  int lastInliers = 0;
+  final int radius;
+  final int half;
   int lastCorners = 0;
+  int lastMatched = 0;
+  int lastInliers = 0;
+  double lastMedianDx = 0;
+  double lastMedianDy = 0;
 
-  MotionEstimator({this.maxCorners = 120, this.maxLevels = 3});
+  MotionEstimator({this.maxCorners = 120, this.radius = 12, this.half = 3});
 
-  Affine2? get last => _last;
+  Offset? _match(GrayFrame prev, GrayFrame cur, double px, double py) {
+    final int w = prev.w, h = prev.h;
+    final int pxr = px.round(), pyr = py.round();
+    if (pxr < half + 1 || pyr < half + 1 || pxr >= w - half - 1 || pyr >= h - half - 1) {
+      return null;
+    }
+    double best = double.infinity, second = double.infinity;
+    int bx = 0, by = 0;
+    final int span = 2 * half + 1;
+    for (int dy = -radius; dy <= radius; dy++) {
+      final int cy = pyr + dy;
+      if (cy < half || cy >= h - half) continue;
+      for (int dx = -radius; dx <= radius; dx++) {
+        final int cx = pxr + dx;
+        if (cx < half || cx >= w - half) continue;
+        double sad = 0;
+        for (int oy = -half; oy <= half; oy++) {
+          final int i0 = (pyr + oy) * w + pxr - half;
+          final int i1 = (cy + oy) * w + cx - half;
+          for (int ox = 0; ox < span; ox++) {
+            sad += (prev.data[i0 + ox] - cur.data[i1 + ox]).abs();
+          }
+        }
+        if (sad < best) {
+          second = best;
+          best = sad;
+          bx = dx;
+          by = dy;
+        } else if (sad < second) {
+          second = sad;
+        }
+      }
+    }
+    if (best > 1400) return null; // flat or occluded
+    if (second < best * 1.02) return null; // ambiguous, two places look alike
+    return Offset(pxr + bx.toDouble(), pyr + by.toDouble());
+  }
+
+  List<Offset> _corners(GrayFrame f) {
+    final int w = f.w, h = f.h;
+    final List<double> resp = List<double>.filled(w * h, 0);
+    for (int y = 1; y < h - 1; y++) {
+      for (int x = 1; x < w - 1; x++) {
+        final int i = y * w + x;
+        final double ix = (f.data[i + 1] - f.data[i - 1]) / 2;
+        final double iy = (f.data[i + w] - f.data[i - w]) / 2;
+        resp[i] = ix * ix + iy * iy;
+      }
+    }
+    final List<int> idx = List<int>.generate(w * h, (int i) => i)
+      ..sort((int a, int b) => resp[b].compareTo(resp[a]));
+    final List<Offset> out = <Offset>[];
+    for (final int i in idx) {
+      if (resp[i] < 20) break;
+      final double x = (i % w).toDouble(), y = (i ~/ w).toDouble();
+      if (x < 6 || y < 6 || x > w - 7 || y > h - 7) continue;
+      bool ok = true;
+      for (final Offset o in out) {
+        if ((o - Offset(x, y)).distance < 7) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) continue;
+      out.add(Offset(x, y));
+      if (out.length >= maxCorners) break;
+    }
+    return out;
+  }
+
+  Affine2? _similarityFrom(List<Offset> p, List<Offset> q) {
+    final int n = p.length;
+    if (n < 2) return null;
+    double mpx = 0, mpy = 0, mqx = 0, mqy = 0;
+    for (int i = 0; i < n; i++) {
+      mpx += p[i].dx;
+      mpy += p[i].dy;
+      mqx += q[i].dx;
+      mqy += q[i].dy;
+    }
+    mpx /= n;
+    mpy /= n;
+    mqx /= n;
+    mqy /= n;
+    double num = 0, den = 0, cross = 0;
+    for (int i = 0; i < n; i++) {
+      final double px = p[i].dx - mpx, py = p[i].dy - mpy;
+      final double qx = q[i].dx - mqx, qy = q[i].dy - mqy;
+      num += px * qx + py * qy;
+      cross += px * qy - py * qx;
+      den += px * px + py * py;
+    }
+    if (den < 1e-6) return null;
+    final double s = math.sqrt(num * num + cross * cross) / den;
+    final double th = math.atan2(cross, num);
+    final double cs = math.cos(th) * s, sn = math.sin(th) * s;
+    return Affine2(cs, -sn, sn, cs, mqx - (cs * mpx - sn * mpy),
+        mqy - (sn * mpx + cs * mpy));
+  }
 
   Affine2? estimate(GrayFrame prev, GrayFrame cur) {
     if (prev.w != cur.w || prev.h != cur.h) return null;
-    final List<Offset> pts = _corners(prev, maxCorners);
+    final List<Offset> pts = _corners(prev);
     lastCorners = pts.length;
     if (pts.length < 14) return null;
-    final _Pyr pp = _buildPyr(prev, maxLevels);
-    final _Pyr cp = _buildPyr(cur, maxLevels);
-    final int top = pp.levels.length - 1;
+
     final List<Offset> from = <Offset>[];
     final List<Offset> to = <Offset>[];
     for (final Offset p in pts) {
-      double x = p.dx, y = p.dy;
-      Offset? curPos;
-      for (int l = top; l >= 0; l--) {
-        final double sc = math.pow(2, l).toDouble();
-        final Offset? r = _lk(pp.levels[l], cp.levels[l], pp.ws[l], pp.hs[l],
-            x / sc, y / sc);
-        if (r == null) break;
-        curPos = r * sc;
-      }
-      if (curPos == null) continue;
+      final Offset? m = _match(prev, cur, p.dx, p.dy);
+      if (m == null) continue;
       from.add(p);
-      to.add(curPos);
+      to.add(m);
     }
-    if (from.length < 14) return null;
+    lastMatched = from.length;
+    if (from.length < 12) return null;
 
-    // RANSAC over point pairs, then least squares on the inliers.
-    final math.Random rnd = math.Random(7);
+    final List<double> dxs = <double>[for (int i = 0; i < from.length; i++) to[i].dx - from[i].dx]..sort();
+    final List<double> dys = <double>[for (int i = 0; i < from.length; i++) to[i].dy - from[i].dy]..sort();
+    lastMedianDx = dxs[dxs.length ~/ 2];
+    lastMedianDy = dys[dys.length ~/ 2];
+
+    final math.Random rnd = math.Random(11);
     List<int> best = <int>[];
-    for (int it = 0; it < 70; it++) {
+    for (int it = 0; it < 150; it++) {
       final int i = rnd.nextInt(from.length);
       final int j = rnd.nextInt(from.length);
       if (i == j) continue;
-      if ((from[i] - from[j]).distance < 8) continue;
-      final List<int> inl = <int>[];
-      final Affine2? m = _similarityFrom(<Offset>[from[i], from[j]],
-          <Offset>[to[i], to[j]]);
+      if ((from[i] - from[j]).distance < 10) continue;
+      final Affine2? m = _similarityFrom(
+          <Offset>[from[i], from[j]], <Offset>[to[i], to[j]]);
       if (m == null) continue;
+      final List<int> inl = <int>[];
       for (int k = 0; k < from.length; k++) {
-        if ((m.apply(from[k]) - to[k]).distance < 1.6) inl.add(k);
+        if ((m.apply(from[k]) - to[k]).distance < 2.0) inl.add(k);
       }
       if (inl.length > best.length) best = inl;
     }
-    if (best.length < 12) return null;
+    if (best.length < 10) return null;
     final Affine2? refined = _similarityFrom(
         <Offset>[for (final int i in best) from[i]],
         <Offset>[for (final int i in best) to[i]]);
     if (refined == null) return null;
     lastInliers = best.length;
-    // Gate wild estimates: this is a handheld camera, not a cut.
     final double s = math.sqrt(refined.a * refined.a + refined.c * refined.c);
-    final double tmag = math.sqrt(refined.tx * refined.tx + refined.ty * refined.ty);
-    if (s < 0.94 || s > 1.06) return null;
-    if (tmag > prev.w * 0.2) return null;
-    _last = refined;
+    if (s < 0.9 || s > 1.1) return null;
+    if (refined.tx.abs() > prev.w * 0.25 || refined.ty.abs() > prev.h * 0.25) {
+      return null;
+    }
     return refined;
   }
 }

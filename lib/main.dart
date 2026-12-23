@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'src/engine.dart';
 import 'src/gesture.dart';
 import 'src/models.dart';
+import 'src/pose.dart';
 import 'src/recognizer.dart';
 import 'src/scene.dart';
 import 'src/source/source.dart';
@@ -71,6 +72,7 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
       _engine.onGray(f, DateTime.now().millisecondsSinceEpoch);
     }));
     _subs.add(_source.masks.listen(_engine.onMask));
+    _subs.add(_source.poses.listen(_engine.onPose));
     _ticker = createTicker(_tick)..start();
   }
 
@@ -128,6 +130,8 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
                 _chip('العب', AppMode.game),
                 const SizedBox(width: 6),
                 _chip('اكتب', AppMode.write),
+                const SizedBox(width: 6),
+                _chip('الجسم', AppMode.body),
                 const Spacer(),
                 _icon(Icons.undo, () => _engine.undo()),
                 _icon(Icons.delete_outline, () => _engine.clearAll()),
@@ -165,7 +169,10 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
   Widget _chip(String label, AppMode m) {
     final bool on = _engine.mode == m;
     return GestureDetector(
-      onTap: () => setState(() => _engine.setMode(m)),
+      onTap: () => setState(() {
+        _engine.setMode(m);
+        _source.setPose(m == AppMode.body);
+      }),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
         decoration: BoxDecoration(
@@ -253,6 +260,8 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
         return 'قطّع الفواكه بطرف صباعك · ٣ محاولات';
       case AppMode.write:
         return 'اكتب في الهوا بإصبعك، وارفع إيدك: النص بيظهر لوحده';
+      case AppMode.body:
+        return 'وضع الجسم: الهيكل بيتحرك مع كل حركة. الملاحظات وصف لما الكاميرا شايفاه، مش تشخيص';
     }
   }
 }

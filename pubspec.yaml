@@ -64,6 +64,7 @@ flutter:
     - assets/woman_hands.jpg
     - assets/pointing_up.jpg
     - assets/victory.jpg
+    - assets/pose.jpg
 
   # To add assets to your application, add an assets section, like this:
   # assets:

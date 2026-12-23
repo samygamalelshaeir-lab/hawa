@@ -9,9 +9,10 @@ import 'game.dart';
 import 'gesture.dart';
 import 'models.dart';
 import 'motion.dart';
+import 'pose.dart';
 import 'recognizer.dart';
 
-enum AppMode { draw, game, write }
+enum AppMode { draw, game, write, body }
 
 class Stroke {
   final List<Offset> pts;
@@ -61,6 +62,9 @@ class AREngine {
   int _recognizeAt = 0;
 
   final SlicerGame game = SlicerGame();
+  PoseFrame pose = PoseFrame.empty;
+  PostureNote? note;
+  final PostureAnalyzer posture = PostureAnalyzer();
   int _openPalmSince = 0;
   int _fistSince = 0;
   Stroke? _dragStroke;
@@ -118,16 +122,20 @@ class AREngine {
     _applyMotion(m, f.w, f.h);
   }
 
+  /// Converts a pixel-space camera-motion estimate into the normalized
+  /// preview space the strokes are stored in. Public so the anchor test drives
+  /// exactly the code the app runs.
+  static Affine2 toNormalized(Affine2 m, int w, int h) => Affine2(
+        m.a,
+        m.b * h / w,
+        m.c * w / h,
+        m.d,
+        m.tx / w,
+        m.ty / h,
+      );
+
   void _applyMotion(Affine2 m, int w, int h) {
-    // Convert the pixel-space estimate into normalized preview coordinates.
-    final Affine2 n = Affine2(
-      m.a,
-      m.b * h / w,
-      m.c * w / h,
-      m.d,
-      m.tx / w,
-      m.ty / h,
-    );
+    final Affine2 n = toNormalized(m, w, h);
     for (final Stroke s in strokes) {
       for (int i = 0; i < s.pts.length; i++) {
         s.pts[i] = n.apply(s.pts[i]);
@@ -142,6 +150,12 @@ class AREngine {
   }
 
   // ---- segmentation mask ---------------------------------------------------
+
+  void onPose(PoseFrame p) {
+    pose = p;
+    note = posture.update(p);
+    touch();
+  }
 
   void onMask(MaskFrame m) {
     if (_decodingMask) return;
@@ -173,6 +187,11 @@ class AREngine {
 
     if (gs.fingersJustChanged && mode == AppMode.draw) {
       setColorIndex(gs.fingers - 1);
+    }
+
+    if (mode == AppMode.body) {
+      touch();
+      return;
     }
 
     if (mode == AppMode.game) {
