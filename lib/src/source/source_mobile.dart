@@ -17,6 +17,7 @@ class MobileSource implements HandSource {
   final StreamController<GrayFrame> _grays = StreamController<GrayFrame>.broadcast();
   final StreamController<MaskFrame> _masks = StreamController<MaskFrame>.broadcast();
   final StreamController<PoseFrame> _poses = StreamController<PoseFrame>.broadcast();
+  final StreamController<String> _errors = StreamController<String>.broadcast();
   StreamSubscription<dynamic>? _sub;
 
   void _onEvent(dynamic raw) {
@@ -40,6 +41,9 @@ class MobileSource implements HandSource {
           m['gray'] as Uint8List,
           (m['gw'] as num).toInt(),
           (m['gh'] as num).toInt()));
+    }
+    if (m['error'] != null) {
+      _errors.add(m['error'] as String);
     }
     if (m['pose'] != null) {
       final List<dynamic> outer = m['pose'] as List<dynamic>;
@@ -88,12 +92,31 @@ class MobileSource implements HandSource {
   }
 
   @override
+  Future<String> ensureCamera() async {
+    try {
+      final String? r = await _control.invokeMethod<String>('ensureCamera');
+      return r ?? 'unknown';
+    } catch (e) {
+      return 'error:$e';
+    }
+  }
+
+  @override
+  void openSettings() {
+    _control.invokeMethod<void>('openSettings');
+  }
+
+  @override
+  Stream<String> get errors => _errors.stream;
+
+  @override
   void dispose() {
     _sub?.cancel();
     _hands.close();
     _grays.close();
     _masks.close();
     _poses.close();
+    _errors.close();
   }
 }
 

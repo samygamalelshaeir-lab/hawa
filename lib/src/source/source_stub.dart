@@ -26,6 +26,12 @@ class NullSource implements HandSource {
   @override
   void setPose(bool on) {}
   @override
+  Future<String> ensureCamera() async => 'granted';
+  @override
+  void openSettings() {}
+  @override
+  Stream<String> get errors => const Stream<String>.empty();
+  @override
   void dispose() {}
 }
 

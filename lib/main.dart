@@ -58,6 +58,8 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
   double _phase = 0;
   GestureState _latest = GestureState.none;
   int _frameCount = 0;
+  String _camState = 'unknown';
+  String? _camError;
   double _measuredFps = 0;
   int _fpsStamp = 0;
 
@@ -73,7 +75,20 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
     }));
     _subs.add(_source.masks.listen(_engine.onMask));
     _subs.add(_source.poses.listen(_engine.onPose));
+    _subs.add(_source.errors.listen((String e) {
+      setState(() => _camError = e);
+    }));
+    _askForCamera();
     _ticker = createTicker(_tick)..start();
+  }
+
+  Future<void> _askForCamera() async {
+    final String r = await _source.ensureCamera();
+    if (!mounted) return;
+    setState(() {
+      _camState = r;
+      if (r == 'granted') _camError = null;
+    });
   }
 
   void _tick(Duration _) {
@@ -102,15 +117,83 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
     return Scaffold(
       body: Stack(
         children: <Widget>[
-          Positioned.fill(child: _source.build(context)),
+          Positioned.fill(
+            child: _camState == 'granted'
+                ? _source.build(context)
+                : Container(color: const Color(0xFF0B0D14)),
+          ),
           Positioned.fill(
             child: RepaintBoundary(
               child: CustomPaint(painter: ScenePainter(_engine, _phase)),
             ),
           ),
+          if (_camState != 'granted' || _camError != null)
+            Positioned.fill(child: _cameraCard()),
           Positioned(top: 0, left: 0, right: 0, child: _topBar()),
           Positioned(bottom: 0, left: 0, right: 0, child: _bottom()),
         ],
+      ),
+    );
+  }
+
+  Widget _cameraCard() {
+    String title;
+    String body;
+    String action = '';
+    VoidCallback? onTap;
+    if (_camError != null) {
+      title = 'الكاميرا مشتغلتش';
+      body = 'السبب: $_camError';
+      action = 'جرب تاني';
+      onTap = _askForCamera;
+    } else if (_camState == 'blocked') {
+      title = 'الكاميرا مقفولة';
+      body = 'صلاحية الكاميرا متقفلة من إعدادات الموبايل. افتح الإعدادات وفعّل "الكاميرا" لتطبيق هوا، وبعدين ارجع.';
+      action = 'افتح الإعدادات';
+      onTap = () {
+        _source.openSettings();
+      };
+    } else if (_camState == 'denied') {
+      title = 'محتاجين الكاميرا';
+      body = 'التطبيق بيرسم بالكاميرا، ومن غيرها مفيش حاجة تتعرض.';
+      action = 'اسمح بالكاميرا';
+      onTap = _askForCamera;
+    } else if (_camState == 'pending' || _camState == 'unknown') {
+      title = 'بنجهز الكاميرا';
+      body = 'لو مطلعتش شاشة الصلاحية، دوس تحت.';
+      action = 'اسمح بالكاميرا';
+      onTap = _askForCamera;
+    } else {
+      title = 'الكاميرا مش جاهزة';
+      body = 'الحالة: $_camState';
+      action = 'جرب تاني';
+      onTap = _askForCamera;
+    }
+    return Container(
+      color: const Color(0xF205060A),
+      alignment: Alignment.center,
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(title,
+                textDirection: TextDirection.rtl,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 10),
+            Text(body,
+                textDirection: TextDirection.rtl,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Color(0xFF9AA4B6), height: 1.6)),
+            const SizedBox(height: 20),
+            if (onTap != null)
+              FilledButton(
+                onPressed: onTap,
+                child: Text(action, textDirection: TextDirection.rtl),
+              ),
+          ],
+        ),
       ),
     );
   }

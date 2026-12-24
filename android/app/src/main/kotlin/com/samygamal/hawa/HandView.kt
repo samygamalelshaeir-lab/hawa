@@ -156,6 +156,16 @@ class HandView(
         segmenter = ImageSegmenter.createFromOptions(context, options)
     }
 
+    fun restartCamera() {
+        startCamera()
+    }
+
+    private fun emitError(message: String) {
+        val payload = HashMap<String, Any?>()
+        payload["error"] = message
+        emit(payload)
+    }
+
     private fun startCamera() {
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
@@ -174,6 +184,7 @@ class HandView(
                 )
             } catch (e: Exception) {
                 Log.e(TAG, "camera", e)
+                emitError("camera_failed: ${e.message ?: e.javaClass.simpleName}")
             }
         }, ContextCompat.getMainExecutor(context))
     }

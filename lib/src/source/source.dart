@@ -11,5 +11,8 @@ abstract class HandSource {
   Stream<PoseFrame> get poses;
   void setSegmentation(bool on);
   void setPose(bool on);
+  Future<String> ensureCamera();
+  void openSettings();
+  Stream<String> get errors;
   void dispose();
 }
