@@ -8,7 +8,7 @@ uploaded.
 Who it is for: someone who wants to play with hand tracking on a phone without ARCore, a
 headset or an account, and who would rather the app say what it sees than guess.
 
-![The app, browser build](docs/shots/hawa-body-mode.png)
+<img src="docs/shots/hawa-body-mode.png" width="340" alt="The app, browser build">
 
 *The browser build in `docs/`, with a still photo standing in for the camera. The mode
 bar, the colour palette and the status panel are the real interface; the phone build
